@@ -31,7 +31,7 @@ def build_system_prompt(settings: Settings, registry: Any | None = None) -> str:
     if tool_lines:
         tools_section = "Available tools:\n" + "\n".join(tool_lines)
         tool_rules = (
-            "Use tools when they help you inspect or change the workspace. "
+            "Use read_file and write_file for file operations; use run_bash for commands. "
             "Read a file before modifying it when practical. "
             "Keep bash commands non-interactive. "
             "When you have enough information, answer directly without calling a tool."

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -12,29 +14,37 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.history import FileHistory
 from rich.console import Console
 from rich.markdown import Markdown
+from rich.panel import Panel
 
 from . import __version__
+from .agent import Agent, parse_tool_args
 from .config import ConfigError, Settings, load_settings
-from .llm import AssistantMessage, LLMClient, LLMError, OpenAICompatClient, Usage
+from .llm import AssistantMessage, LLMClient, LLMError, OpenAICompatClient, ToolCall, Usage
+from .logging import SessionLogger
 from .prompts import build_system_prompt
+from .tools import build_default_registry
+from .tools.base import ToolError, ToolRegistry
 
 
 class TerminalAgentCLI:
-    """A small, testable chat REPL."""
+    """A testable terminal REPL around the single-agent tool loop."""
 
     def __init__(
         self,
         settings: Settings,
         llm: LLMClient,
         *,
+        registry: ToolRegistry | None = None,
         input_func: Callable[[], str] | None = None,
         console: Console | None = None,
         error_console: Console | None = None,
+        logger: SessionLogger | None = None,
         auto_approve: bool | None = None,
         interactive: bool = True,
     ) -> None:
         self.settings = settings
         self.llm = llm
+        self.registry = registry or build_default_registry(settings)
         self.input_func = input_func
         self.console = console or Console()
         self.error_console = error_console or Console(stderr=True)
@@ -42,10 +52,27 @@ class TerminalAgentCLI:
             settings.auto_approve if auto_approve is None else auto_approve
         )
         self.interactive = interactive
+        self.always_approve: set[str] = set()
+        self.tools_enabled = True
+
         self.messages: list[dict[str, Any]] = [
-            {"role": "system", "content": build_system_prompt(settings)}
+            {
+                "role": "system",
+                "content": build_system_prompt(settings, self.registry),
+            }
         ]
-        self.total_usage = Usage()
+        self.logger = logger or SessionLogger(
+            settings.workspace, api_key=settings.api_key
+        )
+        self.agent = Agent(
+            llm,
+            self.registry,
+            settings,
+            confirm=self._confirm,
+            on_event=self._on_agent_event,
+            messages=self.messages,
+        )
+        self.logger.log({"type": "message", "message": self.messages[0]})
         self._session: PromptSession[str] | None = None
 
     # ------------------------------------------------------------------
@@ -54,18 +81,17 @@ class TerminalAgentCLI:
     def run_repl(self) -> int:
         self._print_banner()
         self._probe_tools()
-        session = self._make_session()
+        self._make_session()
 
         while True:
             try:
-                text = self._read_input(session)
+                text = self._read_input().strip()
             except KeyboardInterrupt:
                 self.error_console.print("[yellow]Cancelled.[/yellow]")
                 continue
             except EOFError:
                 break
 
-            text = text.strip()
             if not text:
                 continue
 
@@ -81,6 +107,9 @@ class TerminalAgentCLI:
                 continue
             except LLMError as exc:
                 self.error_console.print(f"[red]Error:[/red] {exc}")
+                continue
+            except Exception as exc:  # noqa: BLE001 - never show a traceback to the user
+                self.error_console.print(f"[red]Unexpected error:[/red] {exc}")
                 continue
 
             self._print_answer(answer)
@@ -98,33 +127,44 @@ class TerminalAgentCLI:
         except LLMError as exc:
             self.error_console.print(f"[red]Error:[/red] {exc}")
             return 1
+        except Exception as exc:  # noqa: BLE001 - never show a traceback to the user
+            self.error_console.print(f"[red]Unexpected error:[/red] {exc}")
+            return 1
 
         self._print_answer(answer)
         return 0
 
     def run_turn(self, text: str) -> str:
-        """Run one chat turn and return the assistant's final text."""
+        """Run one turn through the agent and log the resulting messages."""
 
-        self.messages.append({"role": "user", "content": text})
+        self.logger.log({"type": "turn_start", "input": text})
+        start = len(self.messages)
+        started = time.monotonic()
         try:
-            reply = self.llm.chat(self.messages, tools=None)
-        except KeyboardInterrupt:
-            # Leave a clean conversation for the next turn.
-            self.messages.pop()
+            answer = self.agent.run_turn(text)
+        except LLMError as exc:
+            self.logger.log({"type": "error", "error": str(exc)})
+            self._log_new_messages(start)
             raise
-        except LLMError:
-            self.messages.pop()
-            raise
-
-        self._add_usage(reply)
-        self.messages.append(reply.to_message_dict())
-        return reply.content or ""
+        duration = time.monotonic() - started
+        self._log_new_messages(start)
+        self.logger.log(
+            {
+                "type": "turn_end",
+                "answer": answer,
+                "duration": duration,
+                "usage": _usage_dict(self.agent.turn_usage),
+                "total_usage": _usage_dict(self.agent.total_usage),
+            }
+        )
+        self._print_usage_line()
+        return answer
 
     # ------------------------------------------------------------------
     # Commands and display
     # ------------------------------------------------------------------
     def _handle_command(self, text: str) -> bool:
-        """Handle a slash command. Return True when the REPL should exit."""
+        """Handle a slash command. Return True to leave the REPL."""
 
         parts = text.split(maxsplit=1)
         command = parts[0].lower()
@@ -133,20 +173,14 @@ class TerminalAgentCLI:
         if command in {"/exit", "/quit"}:
             return True
         if command == "/reset":
-            self.messages = [
-                {"role": "system", "content": build_system_prompt(self.settings)}
-            ]
-            self.console.print("[dim]History cleared.[/dim]")
+            self._reset_history()
             return False
         if command == "/help":
             self._print_help()
             return False
         if command == "/model":
             if argument:
-                self.llm.set_model(argument)
-                self.settings = replace(self.settings, model=argument)
-                self.console.print(f"[dim]Model set to {argument}.[/dim]")
-                self._probe_tools()
+                self._set_model(argument)
             else:
                 self.console.print(f"[dim]Model: {self.llm.model}[/dim]")
             return False
@@ -157,13 +191,33 @@ class TerminalAgentCLI:
             self._print_usage()
             return False
         if command == "/tools":
-            self.console.print("[dim]No tools are available in this phase.[/dim]")
+            self._print_tools()
             return False
 
         self.error_console.print(
             f"[yellow]Unknown command:[/yellow] {command}. Type /help for commands."
         )
         return False
+
+    def _reset_history(self) -> None:
+        self.messages.clear()
+        self.messages.append(
+            {
+                "role": "system",
+                "content": build_system_prompt(
+                    self.settings, self.registry if self.tools_enabled else None
+                ),
+            }
+        )
+        self.console.print("[dim]History cleared.[/dim]")
+        self.logger.log({"type": "reset"})
+
+    def _set_model(self, model: str) -> None:
+        self.llm.set_model(model)
+        self.settings = replace(self.settings, model=model)
+        self.agent.settings = self.settings
+        self.console.print(f"[dim]Model set to {model}.[/dim]")
+        self._probe_tools()
 
     def _print_help(self) -> None:
         self.console.print(
@@ -173,71 +227,174 @@ class TerminalAgentCLI:
                     "  /help          show this help",
                     "  /reset         clear conversation history",
                     "  /model [slug]  show or change the model",
+                    "  /tools         list available tools",
                     "  /history       show conversation roles",
                     "  /usage         show token usage",
-                    "  /tools         list available tools",
                     "  /exit, /quit   leave the agent",
-                    "  Ctrl-C         cancel the current input or turn",
-                    "  Ctrl-D         leave the agent",
+                    "",
+                    "Ctrl-C cancels the current input or turn. Ctrl-D exits.",
                 ]
             )
         )
 
     def _print_history(self) -> None:
-        if len(self.messages) <= 1:
+        if len(self.messages) == 1:
             self.console.print("[dim]No conversation history.[/dim]")
             return
         for message in self.messages:
-            role = message.get("role", "?")
+            role = str(message.get("role", "?"))
             content = message.get("content") or ""
-            content = str(content).replace("\n", " ")
-            if len(content) > 120:
-                content = content[:117] + "..."
-            self.console.print(f"[dim]{role:>9}:[/dim] {content}")
+            if role == "assistant" and message.get("tool_calls"):
+                names = [
+                    call.get("function", {}).get("name", "?")
+                    for call in message["tool_calls"]
+                ]
+                content = f"tool_calls: {', '.join(names)}"
+            text = str(content).replace("\n", " ")
+            if len(text) > 120:
+                text = text[:117] + "..."
+            self.console.print(f"[dim]{role:>9}:[/dim] {text}")
 
     def _print_usage(self) -> None:
-        usage = self.total_usage
+        last = self.agent.turn_usage
+        total = self.agent.total_usage
         self.console.print(
-            f"[dim]Tokens: {usage.prompt_tokens} in / "
-            f"{usage.completion_tokens} out / {usage.total_tokens} total[/dim]"
+            f"[dim]Last turn: {last.prompt_tokens} in / {last.completion_tokens} out. "
+            f"Session: {total.prompt_tokens} in / {total.completion_tokens} out "
+            f"({total.total_tokens} total).[/dim]"
         )
+
+    def _print_tools(self) -> None:
+        if not self.tools_enabled:
+            self.console.print(
+                "[yellow]Tools are disabled for this model; chat-only mode.[/yellow]"
+            )
+            return
+        for name in self.registry.names():
+            tool = self.registry.get(name)
+            if tool is None:
+                continue
+            confirmation = " (requires confirmation)" if tool.needs_confirmation else ""
+            self.console.print(f"[bold]{name}[/bold]{confirmation}: {tool.description}")
 
     def _print_banner(self) -> None:
         self.error_console.print(
             f"[bold]terminal-agent[/bold] {__version__} — "
             f"{self.llm.model} @ {self.settings.host}"
         )
+        self.error_console.print(
+            f"[dim]workspace: {self.settings.workspace}[/dim]"
+        )
 
     def _print_answer(self, text: str) -> None:
         if text.strip():
             self.console.print(Markdown(text))
         else:
-            self.console.print("[dim](no response)[/dim]")
+            self.console.print("[dim]No response.[/dim]")
 
-    def _probe_tools(self) -> None:
+    def _print_usage_line(self) -> None:
+        usage = self.agent.turn_usage
+        if usage.total_tokens or usage.prompt_tokens or usage.completion_tokens:
+            self.error_console.print(
+                f"[dim]tokens: {usage.prompt_tokens} in / "
+                f"{usage.completion_tokens} out[/dim]"
+            )
+
+    def _on_agent_event(self, event: dict[str, Any]) -> None:
+        self.logger.log(event)
+        kind = event.get("type")
+        if kind == "tool_call":
+            call = event.get("call")
+            args = event.get("args") or {}
+            error = event.get("error")
+            if error:
+                self.error_console.print(f"[red]tool argument error:[/red] {error}")
+            elif isinstance(call, ToolCall):
+                self.console.print(f"[cyan]⚙️  {self._format_tool_call(call, args)}[/cyan]")
+        elif kind == "tool_result":
+            result = event.get("result")
+            if result is not None:
+                prefix = "✓" if result.ok else "✗"
+                preview = _first_lines(result.output, 8)
+                style = "dim" if result.ok else "red"
+                self.console.print(f"[{style}]{prefix} {preview}[/{style}]")
+        elif kind == "cancelled":
+            self.error_console.print("[yellow]Turn cancelled.[/yellow]")
+
+    def _format_tool_call(self, call: ToolCall, args: dict[str, Any]) -> str:
+        if call.name == "read_file":
+            return f'read_file(path={json.dumps(args.get("path", ""))})'
+        if call.name == "write_file":
+            return f'write_file(path={json.dumps(args.get("path", ""))})'
+        if call.name == "run_bash":
+            return f'run_bash(command={json.dumps(args.get("command", ""))})'
+        return f"{call.name}({json.dumps(args, ensure_ascii=False)})"
+
+    # ------------------------------------------------------------------
+    # Confirmation and input plumbing
+    # ------------------------------------------------------------------
+    def _confirm(self, call: ToolCall) -> bool:
+        if self.auto_approve or call.name in self.always_approve:
+            return True
+        if not self.interactive:
+            return False
+
+        args = call.parsed_args
+        if args is None:
+            try:
+                args = parse_tool_args(call.arguments_json)
+            except ToolError:
+                args = {}
+        self._show_confirmation(call, args)
+
         try:
-            supported = self.llm.check_tool_support()
-        except LLMError as exc:
-            self.error_console.print(
-                f"[yellow]Warning:[/yellow] could not verify tool support: {exc}"
-            )
-            return
-        if not supported:
-            self.error_console.print(
-                "[yellow]Warning:[/yellow] model does not support tool calling; "
-                "continuing in chat-only mode."
+            answer = self._read_confirmation().strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            self.error_console.print("[yellow]Cancelled.[/yellow]")
+            return False
+
+        if answer in {"y", "yes"}:
+            return True
+        if answer in {"a", "always"}:
+            self.always_approve.add(call.name)
+            return True
+        return False
+
+    def _show_confirmation(self, call: ToolCall, args: dict[str, Any]) -> None:
+        if call.name == "write_file":
+            path = args.get("path", "?")
+            content = str(args.get("content", ""))
+            self.console.print(f"[bold yellow]write_file[/bold yellow] {path}")
+            preview = "\n".join(content.splitlines()[:20])
+            if preview:
+                self.console.print(
+                    Panel(preview, title="preview", border_style="dim")
+                )
+        elif call.name == "run_bash":
+            command = args.get("command", "")
+            self.console.print(f"[bold yellow]run_bash[/bold yellow] {command}")
+        else:
+            self.console.print(
+                f"[bold yellow]{call.name}[/bold yellow] "
+                f"{json.dumps(args, ensure_ascii=False)}"
             )
 
-    def _add_usage(self, message: AssistantMessage) -> None:
-        if message.usage is not None:
-            self.total_usage = self.total_usage + message.usage
-
-    # ------------------------------------------------------------------
-    # Input plumbing
-    # ------------------------------------------------------------------
-    def _make_session(self) -> PromptSession[str] | None:
+    def _read_confirmation(self) -> str:
         if self.input_func is not None:
-            return None
+            return self.input_func()
+        if self._session is not None:
+            return self._session.prompt("Approve? [y/N/a] ")
+        return input("Approve? [y/N/a] ")
+
+    def _read_input(self) -> str:
+        if self.input_func is not None:
+            return self.input_func()
+        assert self._session is not None
+        return self._session.prompt("agent> ")
+
+    def _make_session(self) -> None:
+        if self.input_func is not None:
+            return
         history_path = Path(self.settings.workspace) / ".agent" / "history"
         history = None
         try:
@@ -246,13 +403,48 @@ class TerminalAgentCLI:
         except OSError:
             history = None
         self._session = PromptSession(history=history)
-        return self._session
 
-    def _read_input(self, session: PromptSession[str] | None) -> str:
-        if self.input_func is not None:
-            return self.input_func()
-        assert session is not None
-        return session.prompt("agent> ")
+    def _probe_tools(self) -> None:
+        try:
+            supported = self.llm.check_tool_support()
+        except LLMError as exc:
+            self.error_console.print(
+                f"[yellow]Warning: could not verify tool support: {exc}[/yellow]"
+            )
+            return
+
+        self.tools_enabled = bool(supported)
+        self.agent.tools_enabled = self.tools_enabled
+        if not supported:
+            self.error_console.print(
+                "[yellow]Warning: model does not support tool calling; "
+                "continuing in chat-only mode.[/yellow]"
+            )
+            self.messages[0]["content"] = build_system_prompt(self.settings, None)
+        else:
+            self.messages[0]["content"] = build_system_prompt(
+                self.settings, self.registry
+            )
+
+    def _log_new_messages(self, start: int) -> None:
+        for message in self.messages[start:]:
+            self.logger.log({"type": "message", "message": message})
+
+
+def _usage_dict(usage: Usage) -> dict[str, int]:
+    return {
+        "prompt_tokens": usage.prompt_tokens,
+        "completion_tokens": usage.completion_tokens,
+        "total_tokens": usage.total_tokens,
+    }
+
+
+def _first_lines(text: str, count: int) -> str:
+    lines = str(text).splitlines()
+    preview = "\n".join(lines[:count])
+    if len(lines) > count:
+        preview += " ..."
+    return preview
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -260,39 +452,15 @@ def build_parser() -> argparse.ArgumentParser:
         prog="agent",
         description="A terminal AI agent with read_file, write_file, and run_bash tools.",
     )
+    parser.add_argument("--version", action="store_true", help="print the version")
+    parser.add_argument("--prompt", metavar="TEXT", help="run one turn and exit")
     parser.add_argument(
-        "--version",
-        action="store_true",
-        help="print the version and exit",
+        "--yes", action="store_true", help="auto-approve tool actions (dangerous)"
     )
+    parser.add_argument("--model", metavar="SLUG", help="override LLM_MODEL")
+    parser.add_argument("--base-url", metavar="URL", help="override LLM_BASE_URL")
     parser.add_argument(
-        "--prompt",
-        metavar="TEXT",
-        default=None,
-        help="run one non-interactive turn and exit",
-    )
-    parser.add_argument(
-        "--yes",
-        action="store_true",
-        help="auto-approve tool actions (dangerous)",
-    )
-    parser.add_argument(
-        "--model",
-        metavar="SLUG",
-        default=None,
-        help="override LLM_MODEL for this run",
-    )
-    parser.add_argument(
-        "--base-url",
-        metavar="URL",
-        default=None,
-        help="override LLM_BASE_URL for this run",
-    )
-    parser.add_argument(
-        "--workspace",
-        metavar="DIR",
-        default=None,
-        help="override AGENT_WORKSPACE for this run",
+        "--workspace", metavar="PATH", help="override AGENT_WORKSPACE"
     )
     return parser
 
@@ -326,16 +494,19 @@ def main(
     if llm is None:
         llm = OpenAICompatClient(settings)
     else:
-        # Injected clients (tests, embedding) still follow the selected model.
         llm.set_model(settings.model)
 
-    cli = TerminalAgentCLI(
-        settings,
-        llm,
-        input_func=input_func,
-        auto_approve=args.yes or settings.auto_approve,
-        interactive=args.prompt is None,
-    )
+    try:
+        cli = TerminalAgentCLI(
+            settings,
+            llm,
+            input_func=input_func,
+            auto_approve=args.yes or settings.auto_approve,
+            interactive=args.prompt is None,
+        )
+    except ToolError as exc:
+        print(f"Startup error: {exc}", file=sys.stderr)
+        return 1
 
     if args.prompt is not None:
         return cli.run_one_shot(args.prompt)

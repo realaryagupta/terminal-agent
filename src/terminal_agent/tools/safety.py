@@ -22,6 +22,10 @@ BASH_DENYLIST: list[str] = [
     r"\breboot\b",
     r">\s*/dev/sd[a-zA-Z]",
     r"\bcurl\b[^|;]*\|\s*(?:sh|bash)\b",
+    # Redirections that clearly target outside the workspace.
+    r"(?:>|>>)\s*\.\./",
+    r"(?:>|>>)\s*~/",
+    r"(?:>|>>)\s*/etc/",
 ]
 
 

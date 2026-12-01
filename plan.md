@@ -461,6 +461,11 @@ pytest -m "not live" -q && pytest -m live -q
 - [x] 1.1 LLM client & REPL → Gate 1.1
 - [x] 1.2 Tools → Gate 1.2
 - [x] 1.3 Agent loop → Gate 1.3
-- [ ] 1.4 UX & hardening → Gate 1.4 → *Phase 1 DoD*
+- [x] 1.4 UX & hardening → Gate 1.4 → *Phase 1 DoD*
 - [ ] 2 Context engineering → Gate 2
 - [ ] 3 Multi-agent → Gate 3
+
+> Live E2E note (2026-12-01): the configured OpenRouter key returned
+> "API key expired", so the real-model E2E suite could not be completed. The
+> offline Gate 1.4 suite passes. Re-run `pytest -m live -q` after replacing the
+> key in `.env`.

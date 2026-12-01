@@ -3,9 +3,11 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from terminal_agent.agent import Agent, parse_tool_args
 from terminal_agent.llm import AssistantMessage, FakeLLM, ToolCall
-from terminal_agent.tools.base import Tool, ToolRegistry
+from terminal_agent.tools.base import Tool, ToolError, ToolRegistry
 
 
 def _tool_call(call_id: str, name: str, arguments: str) -> ToolCall:
@@ -98,6 +100,8 @@ def test_fenced_and_empty_args() -> None:
     assert parse_tool_args('```json\n{"path": "x"}\n```') == {"path": "x"}
     assert parse_tool_args("") == {}
     assert parse_tool_args(None) == {}
+    with pytest.raises(ToolError, match="invalid JSON"):
+        parse_tool_args("{not json")
 
 
 def test_unknown_tool(settings, registry) -> None:
