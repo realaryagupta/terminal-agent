@@ -55,7 +55,11 @@ class Agent:
                 responded = set()
 
                 tools = self.registry.schemas() if self.tools_enabled else None
-                reply = self.llm.chat(self.messages, tools)
+                self._emit({"type": "llm_start"})
+                try:
+                    reply = self.llm.chat(self.messages, tools)
+                finally:
+                    self._emit({"type": "llm_end"})
                 self._record_usage(reply.usage)
 
                 # Some providers omit ids; make the tool messages valid.

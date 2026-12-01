@@ -84,6 +84,7 @@ class TerminalAgentCLI:
         )
         self.logger.log({"type": "message", "message": self.messages[0]})
         self._session: PromptSession[str] | None = None
+        self._status: Any | None = None
 
     # ------------------------------------------------------------------
     # Public entry points
@@ -151,15 +152,14 @@ class TerminalAgentCLI:
         start = len(self.messages)
         started = time.monotonic()
         try:
-            if self.console.is_terminal:
-                with self.console.status("[dim]Thinking…[/dim]", spinner="dots"):
-                    answer = self.agent.run_turn(text)
-            else:
-                answer = self.agent.run_turn(text)
+            answer = self.agent.run_turn(text)
         except LLMError as exc:
+            self._stop_status()
             self.logger.log({"type": "error", "error": str(exc)})
             self._log_new_messages(start)
             raise
+        finally:
+            self._stop_status()
         duration = time.monotonic() - started
         self._log_new_messages(start)
         self.logger.log(
@@ -354,7 +354,11 @@ class TerminalAgentCLI:
     def _on_agent_event(self, event: dict[str, Any]) -> None:
         self.logger.log(event)
         kind = event.get("type")
-        if kind == "tool_call":
+        if kind == "llm_start":
+            self._start_status()
+        elif kind == "llm_end":
+            self._stop_status()
+        elif kind == "tool_call":
             call = event.get("call")
             args = event.get("args") or {}
             error = event.get("error")
@@ -372,7 +376,22 @@ class TerminalAgentCLI:
                 style = "dim" if result.ok else "red"
                 self.console.print(f"[{style}]{prefix} {preview}[/{style}]")
         elif kind == "cancelled":
+            self._stop_status()
             self.error_console.print("[yellow]Turn cancelled.[/yellow]")
+
+    def _start_status(self) -> None:
+        if not self.console.is_terminal or self._status is not None:
+            return
+        self._status = self.console.status("[dim]Thinking…[/dim]", spinner="dots")
+        self._status.start()
+
+    def _stop_status(self) -> None:
+        if self._status is None:
+            return
+        try:
+            self._status.stop()
+        finally:
+            self._status = None
 
     def _format_tool_call(self, call: ToolCall, args: dict[str, Any]) -> str:
         if call.name == "read_file":

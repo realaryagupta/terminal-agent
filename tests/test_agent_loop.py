@@ -200,9 +200,15 @@ def test_events_emitted(settings, registry, workspace: Path) -> None:
 
     agent.run_turn("read")
 
-    assert [event["type"] for event in events] == ["tool_call", "tool_result"]
-    assert events[0]["call"].name == "read_file"
-    assert events[1]["result"].ok is True
+    types = [event["type"] for event in events]
+    tool_events = [
+        event for event in events if event["type"] in {"tool_call", "tool_result"}
+    ]
+    assert [event["type"] for event in tool_events] == ["tool_call", "tool_result"]
+    assert tool_events[0]["call"].name == "read_file"
+    assert tool_events[1]["result"].ok is True
+    assert types.count("llm_start") == 2
+    assert types.count("llm_end") == 2
 
 
 def test_cancel_keeps_history_valid(settings, workspace: Path) -> None:

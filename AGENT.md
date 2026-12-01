@@ -125,8 +125,11 @@ agent.run_turn(user_input: str) -> str
   `settings.max_steps`.
 - **`messages` is injectable.** Phase 2/3 must use this instead of creating a
   parallel history.
-- **`on_event`** receives dicts with `type` in `tool_call`, `tool_result`,
-  `cancelled`. Keep this event shape stable; the CLI and logger depend on it.
+- **`on_event`** receives dicts with `type` in `llm_start`, `llm_end`,
+  `tool_call`, `tool_result`, `cancelled`. Keep this event shape stable; the CLI
+  and logger depend on it. The CLI uses `llm_start`/`llm_end` to scope the
+  "Thinking…" spinner to the network call only, so it never hides a
+  confirmation prompt.
 - `parse_tool_args()` strips markdown code fences and maps `""`/`None` → `{}`.
 - On `KeyboardInterrupt`, every seen `tool_call_id` still gets a tool response
   (`"Cancelled by user"`), then an assistant `"Cancelled by user."` message, so
