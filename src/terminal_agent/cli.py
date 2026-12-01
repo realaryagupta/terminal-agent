@@ -141,7 +141,11 @@ class TerminalAgentCLI:
         start = len(self.messages)
         started = time.monotonic()
         try:
-            answer = self.agent.run_turn(text)
+            if self.console.is_terminal:
+                with self.console.status("[dim]Thinking…[/dim]", spinner="dots"):
+                    answer = self.agent.run_turn(text)
+            else:
+                answer = self.agent.run_turn(text)
         except LLMError as exc:
             self.logger.log({"type": "error", "error": str(exc)})
             self._log_new_messages(start)
