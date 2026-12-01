@@ -24,6 +24,7 @@ def _input_iterator(values: list[str]) -> Callable[[], str]:
 def _prepare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("LLM_API_KEY", "sk-test-1234567890")
+    monkeypatch.setenv("AGENT_ENV_FILE", str(tmp_path / "no-such.env"))
 
 
 def test_cli_one_shot(

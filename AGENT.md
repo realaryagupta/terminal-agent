@@ -163,9 +163,14 @@ Precedence: **CLI overrides > real environment variables > `.env` > defaults.**
 - `load_settings(env_file=None, overrides=None) -> Settings`
 - `load_settings` reads dotenv values **without mutating `os.environ`** — keep it
   that way so tests stay isolated.
+- `.env` discovery when no explicit path is given: `$AGENT_ENV_FILE` (exclusive
+  when set) → `./.env` → the checkout's `.env` → `~/.config/smrt-agent/.env`.
+  This lets the CLI run from any folder while still finding the key.
 - Key lookup: `LLM_API_KEY` → `OPENROUTER_API_KEY` → `OPENAI_API_KEY`.
 - `Settings` is a frozen dataclass; `repr()` masks the key as `sk-...abcd`.
 - `Settings.is_openrouter` gates OpenRouter-only headers and `extra_body`.
+- `Settings.agent_name` (env `AGENT_NAME`, default `smrt agent`) is the display
+  name in the banner and prompt.
 - When you add config for Phase 2/3, add it to `Settings`, `load_settings`,
   `.env.example`, and the README table.
 

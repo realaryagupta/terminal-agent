@@ -11,7 +11,9 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from prompt_toolkit import PromptSession
+from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.history import FileHistory
+from prompt_toolkit.styles import Style
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
@@ -24,6 +26,14 @@ from .logging import SessionLogger
 from .prompts import build_system_prompt
 from .tools import build_default_registry
 from .tools.base import ToolError, ToolRegistry
+
+_PROMPT_STYLE = Style.from_dict(
+    {
+        "prompt.name": "ansiblue bold",
+        "prompt.folder": "ansigray",
+        "prompt.arrow": "ansiblue bold",
+    }
+)
 
 
 class TerminalAgentCLI:
@@ -282,12 +292,16 @@ class TerminalAgentCLI:
             self.console.print(f"[bold]{name}[/bold]{confirmation}: {tool.description}")
 
     def _print_banner(self) -> None:
+        name = self.settings.agent_name
+        folder = self._workspace_label()
         self.error_console.print(
-            f"[bold]terminal-agent[/bold] {__version__} — "
-            f"{self.llm.model} @ {self.settings.host}"
-        )
-        self.error_console.print(
-            f"[dim]workspace: {self.settings.workspace}[/dim]"
+            Panel.fit(
+                f"[bold blue]{name}[/bold blue] [dim]v{__version__}[/dim]\n"
+                f"[dim]{self.llm.model} @ {self.settings.host}[/dim]\n"
+                f"[dim]workspace: {folder}  ({self.settings.workspace})[/dim]",
+                border_style="blue",
+                padding=(0, 2),
+            )
         )
 
     def _print_answer(self, text: str) -> None:
@@ -314,7 +328,9 @@ class TerminalAgentCLI:
             if error:
                 self.error_console.print(f"[red]tool argument error:[/red] {error}")
             elif isinstance(call, ToolCall):
-                self.console.print(f"[cyan]⚙️  {self._format_tool_call(call, args)}[/cyan]")
+                self.console.print(
+                    f"[bold blue]⚙️  {self._format_tool_call(call, args)}[/bold blue]"
+                )
         elif kind == "tool_result":
             result = event.get("result")
             if result is not None:
@@ -394,7 +410,22 @@ class TerminalAgentCLI:
         if self.input_func is not None:
             return self.input_func()
         assert self._session is not None
-        return self._session.prompt("agent> ")
+        return self._session.prompt(self._prompt_text())
+
+    def _workspace_label(self) -> str:
+        workspace = Path(self.settings.workspace)
+        return workspace.name or str(workspace)
+
+    def _prompt_text(self) -> FormattedText:
+        name = self.settings.agent_name
+        folder = self._workspace_label()
+        return FormattedText(
+            [
+                ("class:prompt.name", name),
+                ("class:prompt.folder", f" ({folder})"),
+                ("class:prompt.arrow", " ❯ "),
+            ]
+        )
 
     def _make_session(self) -> None:
         if self.input_func is not None:
@@ -406,7 +437,7 @@ class TerminalAgentCLI:
             history = FileHistory(str(history_path))
         except OSError:
             history = None
-        self._session = PromptSession(history=history)
+        self._session = PromptSession(history=history, style=_PROMPT_STYLE)
 
     def _probe_tools(self) -> None:
         try:

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Launcher for smrt agent that works from any directory.
+#
+# Usage:
+#   ./bin/agent --prompt "hi"
+#
+# To make it available everywhere, symlink it onto your PATH:
+#   ln -sf "$(pwd)/bin/agent" /usr/local/bin/agent
+#   # or, without sudo:
+#   mkdir -p ~/.local/bin && ln -sf "$(pwd)/bin/agent" ~/.local/bin/agent
+#
+# The agent uses the current working directory as its workspace by default, and
+# finds its key from ./.env, then the checkout's .env, then
+# ~/.config/smrt-agent/.env.
+
+set -euo pipefail
+
+# Resolve this script's real path, following symlinks (macOS-safe, no readlink -f).
+SOURCE="${BASH_SOURCE[0]}"
+while [ -L "$SOURCE" ]; do
+  DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  case "$SOURCE" in
+    /*) ;;
+    *) SOURCE="$DIR/$SOURCE" ;;
+  esac
+done
+REPO_DIR="$(cd -P "$(dirname "$SOURCE")/.." && pwd)"
+
+if [ -x "$REPO_DIR/.venv/bin/python" ]; then
+  exec "$REPO_DIR/.venv/bin/python" -m terminal_agent "$@"
+fi
+
+if command -v python3 >/dev/null 2>&1; then
+  exec python3 -m terminal_agent "$@"
+fi
+
+echo "smrt agent: could not find a Python interpreter" >&2
+exit 1

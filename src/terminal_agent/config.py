@@ -4,7 +4,9 @@ Settings are read from, in descending order of precedence:
 
 1. Explicit CLI overrides passed to :func:`load_settings`.
 2. Real environment variables.
-3. A ``.env`` file (the current directory by default, or an explicit path).
+3. A ``.env`` file: the current directory first, then the terminal-agent
+   checkout, then ``~/.config/smrt-agent/.env``. Set ``AGENT_ENV_FILE`` to
+   force a specific file (or to disable discovery).
 4. Defaults defined in this module.
 
 The module deliberately reads dotenv values without mutating ``os.environ`` so
@@ -24,6 +26,8 @@ from dotenv import dotenv_values
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "deepseek/deepseek-chat"
 DEFAULT_APP_NAME = "terminal-agent"
+DEFAULT_AGENT_NAME = "smrt agent"
+USER_CONFIG_DIR = Path.home() / ".config" / "smrt-agent"
 
 
 class ConfigError(Exception):
@@ -42,6 +46,7 @@ class Settings:
     timeout: float = 120.0
     openrouter_app_name: str = DEFAULT_APP_NAME
     openrouter_require_tools: bool = True
+    agent_name: str = DEFAULT_AGENT_NAME
     max_steps: int = 20
     bash_timeout: int = 60
     workspace: Path = Path(".")
@@ -78,6 +83,7 @@ class Settings:
             f"timeout={self.timeout!r}, "
             f"openrouter_app_name={self.openrouter_app_name!r}, "
             f"openrouter_require_tools={self.openrouter_require_tools!r}, "
+            f"agent_name={self.agent_name!r}, "
             f"max_steps={self.max_steps!r}, "
             f"bash_timeout={self.bash_timeout!r}, "
             f"workspace={self.workspace!r}, "
@@ -86,9 +92,35 @@ class Settings:
         )
 
 
+def _default_env_file() -> Path | None:
+    """Find a .env file to use when the caller did not pass one.
+
+    Order:
+    1. ``AGENT_ENV_FILE`` (exclusive when set, so tests can disable discovery)
+    2. ``.env`` in the current directory (the project you are working on)
+    3. ``.env`` next to the installed source (the terminal-agent checkout)
+    4. ``~/.config/smrt-agent/.env`` (per-user config)
+    """
+
+    override = os.environ.get("AGENT_ENV_FILE")
+    if override is not None and override.strip():
+        return Path(override).expanduser()
+
+    repo_root = Path(__file__).resolve().parents[2]
+    candidates = [
+        Path.cwd() / ".env",
+        repo_root / ".env",
+        USER_CONFIG_DIR / ".env",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def _env_file_values(env_file: Path | None) -> dict[str, str]:
-    path = Path(env_file) if env_file is not None else Path.cwd() / ".env"
-    if not path.exists() or not path.is_file():
+    path = Path(env_file) if env_file is not None else _default_env_file()
+    if path is None or not path.is_file():
         return {}
     values = dotenv_values(path)
     return {k: v for k, v in values.items() if v is not None}
@@ -162,6 +194,7 @@ def load_settings(
     base_url = _first_nonempty(merged, "LLM_BASE_URL") or DEFAULT_BASE_URL
     model = _first_nonempty(merged, "LLM_MODEL") or DEFAULT_MODEL
     app_name = _first_nonempty(merged, "OPENROUTER_APP_NAME") or DEFAULT_APP_NAME
+    agent_name = _first_nonempty(merged, "AGENT_NAME") or DEFAULT_AGENT_NAME
 
     override_base_url = _first_nonempty(overrides, "base_url", "LLM_BASE_URL")
     override_model = _first_nonempty(overrides, "model", "LLM_MODEL")
@@ -214,6 +247,7 @@ def load_settings(
         timeout=timeout,
         openrouter_app_name=app_name,
         openrouter_require_tools=require_tools,
+        agent_name=agent_name,
         max_steps=max_steps,
         bash_timeout=bash_timeout,
         workspace=workspace,

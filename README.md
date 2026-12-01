@@ -30,16 +30,67 @@ Or start the interactive REPL:
 agent
 ```
 
-The startup banner shows the model and host, for example:
+The startup banner and prompt show the agent name in blue, plus the model, host,
+and the workspace it will act on:
 
 ```text
-terminal-agent 0.1.0 — deepseek/deepseek-chat @ openrouter.ai
+╭──────────────────────────────────────────╮
+│  smrt agent v0.1.0                       │
+│  deepseek/deepseek-chat @ openrouter.ai  │
+│  workspace: my-project  (/path/to/it)    │
+╰──────────────────────────────────────────╯
+smrt agent (my-project) ❯
+```
+
+## Use it in any folder
+
+`agent` acts on the **current working directory** by default, so `cd` into any
+project and run it there. Two things make that work:
+
+1. The command is on your `PATH`.
+2. The API key can be found. `.env` is looked up in this order:
+   1. `$AGENT_ENV_FILE` (when set)
+   2. `./.env` in the folder you run from
+   3. the terminal-agent checkout's `.env`
+   4. `~/.config/smrt-agent/.env`
+
+So you can keep one key in the checkout's `.env` and still run `agent` in any
+folder. Real environment variables always override these.
+
+Install the command globally with one of:
+
+```bash
+# Option A: pipx (recommended)
+pipx install --editable "/path/to/terminal agent"
+
+# Option B: symlink the bundled launcher onto your PATH
+ln -sf "$(pwd)/bin/agent" /usr/local/bin/agent
+# or, without sudo:
+mkdir -p ~/.local/bin && ln -sf "$(pwd)/bin/agent" ~/.local/bin/agent
+```
+
+Then, from anywhere:
+
+```bash
+cd ~/some/other/project
+agent --prompt "List the files here and summarize the repo" --yes
+```
+
+To use a per-user key instead of the checkout's, create
+`~/.config/smrt-agent/.env`:
+
+```bash
+mkdir -p ~/.config/smrt-agent
+cp .env.example ~/.config/smrt-agent/.env
+# edit ~/.config/smrt-agent/.env
 ```
 
 ## Configuration
 
-Settings are loaded from `.env` in the current directory. Real environment
-variables take precedence over `.env`, and CLI flags take precedence over both.
+Settings are loaded from `.env`. Real environment variables take precedence over
+`.env`, and CLI flags take precedence over both. When run outside the checkout,
+`.env` is discovered from the current directory, then the checkout, then
+`~/.config/smrt-agent/.env` (see "Use it in any folder").
 
 | Setting | Default | Purpose |
 |---|---|---|
@@ -51,9 +102,11 @@ variables take precedence over `.env`, and CLI flags take precedence over both.
 | `LLM_TIMEOUT` | `120` | Request timeout in seconds |
 | `OPENROUTER_APP_NAME` | `terminal-agent` | Sent as `X-Title` to OpenRouter |
 | `OPENROUTER_REQUIRE_TOOLS` | `true` | Route only to providers that honour tool parameters |
+| `AGENT_NAME` | `smrt agent` | Name shown in the banner and prompt |
+| `AGENT_ENV_FILE` | unset | Force a specific `.env` path (disables discovery) |
 | `AGENT_MAX_STEPS` | `20` | Maximum tool-call iterations per turn |
 | `AGENT_BASH_TIMEOUT` | `60` | Default bash timeout in seconds |
-| `AGENT_WORKSPACE` | `.` | Root directory tools may touch |
+| `AGENT_WORKSPACE` | `.` | Root directory tools may touch (defaults to your current folder) |
 | `AGENT_AUTO_APPROVE` | `false` | Skip confirmation prompts (dangerous) |
 
 ## CLI
@@ -112,8 +165,9 @@ temporary workspace and assert on side effects rather than exact wording.
 ## Project layout
 
 ```text
+bin/agent           # launcher that works from any directory
 src/terminal_agent/
-├── config.py       # .env loading and validation
+├── config.py       # .env discovery, loading and validation
 ├── llm.py          # OpenAI-compatible client + FakeLLM
 ├── agent.py        # tool-calling loop
 ├── prompts.py      # system prompt

@@ -18,6 +18,8 @@ CONFIG_ENV_KEYS = [
     "LLM_TIMEOUT",
     "OPENROUTER_APP_NAME",
     "OPENROUTER_REQUIRE_TOOLS",
+    "AGENT_NAME",
+    "AGENT_ENV_FILE",
     "AGENT_MAX_STEPS",
     "AGENT_BASH_TIMEOUT",
     "AGENT_WORKSPACE",
@@ -26,9 +28,11 @@ CONFIG_ENV_KEYS = [
 
 
 @pytest.fixture
-def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     for key in CONFIG_ENV_KEYS:
         monkeypatch.delenv(key, raising=False)
+    # Disable .env discovery so tests never read the developer's real .env.
+    monkeypatch.setenv("AGENT_ENV_FILE", str(tmp_path / "no-such.env"))
 
 
 @pytest.fixture

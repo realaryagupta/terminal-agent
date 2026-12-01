@@ -23,6 +23,8 @@ CONFIG_ENV_KEYS = [
     "LLM_TIMEOUT",
     "OPENROUTER_APP_NAME",
     "OPENROUTER_REQUIRE_TOOLS",
+    "AGENT_NAME",
+    "AGENT_ENV_FILE",
     "AGENT_MAX_STEPS",
     "AGENT_BASH_TIMEOUT",
     "AGENT_WORKSPACE",
@@ -195,3 +197,55 @@ def test_is_openrouter_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         encoding="utf-8",
     )
     assert load_settings(env_file=env_file).is_openrouter is False
+
+
+def test_agent_name_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clear_config_env(monkeypatch)
+    env_file = write_env(tmp_path, "LLM_API_KEY=sk-test-1234\n")
+
+    assert load_settings(env_file=env_file).agent_name == "smrt agent"
+
+
+def test_agent_name_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clear_config_env(monkeypatch)
+    env_file = write_env(tmp_path, "LLM_API_KEY=sk-test-1234\nAGENT_NAME=my agent\n")
+
+    assert load_settings(env_file=env_file).agent_name == "my agent"
+
+
+def test_env_file_override_via_agent_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_config_env(monkeypatch)
+    env_file = tmp_path / "custom.env"
+    env_file.write_text("LLM_API_KEY=sk-from-custom\n", encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    monkeypatch.setenv("AGENT_ENV_FILE", str(env_file))
+
+    assert load_settings().api_key == "sk-from-custom"
+
+
+def test_env_file_discovery_disabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_config_env(monkeypatch)
+    elsewhere = tmp_path / "empty"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    monkeypatch.setenv("AGENT_ENV_FILE", str(tmp_path / "no-such.env"))
+
+    with pytest.raises(ConfigError, match="LLM_API_KEY not set"):
+        load_settings()
+
+
+def test_cwd_env_preferred(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clear_config_env(monkeypatch)
+    monkeypatch.delenv("AGENT_ENV_FILE", raising=False)
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text("LLM_API_KEY=sk-from-cwd\n", encoding="utf-8")
+    monkeypatch.chdir(project)
+
+    assert load_settings().api_key == "sk-from-cwd"
