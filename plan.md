@@ -459,7 +459,7 @@ pytest -m "not live" -q && pytest -m live -q
 
 - [x] 1.0 Scaffold & config → Gate 1.0
 - [x] 1.1 LLM client & REPL → Gate 1.1
-- [ ] 1.2 Tools → Gate 1.2
+- [x] 1.2 Tools → Gate 1.2
 - [ ] 1.3 Agent loop → Gate 1.3
 - [ ] 1.4 UX & hardening → Gate 1.4 → *Phase 1 DoD*
 - [ ] 2 Context engineering → Gate 2

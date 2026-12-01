@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from terminal_agent.config import Settings
+from terminal_agent.tools import build_default_registry
 
 CONFIG_ENV_KEYS = [
     "LLM_API_KEY",
@@ -53,3 +54,8 @@ def settings(workspace: Path) -> Settings:
         workspace=workspace,
         auto_approve=False,
     )
+
+
+@pytest.fixture
+def registry(settings: Settings):
+    return build_default_registry(settings)
