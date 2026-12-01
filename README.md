@@ -134,12 +134,26 @@ Flags:
 | `/help` | Show commands |
 | `/reset` | Clear conversation history (keeps the system prompt) |
 | `/model [SLUG]` | Show or change the model |
+| `/workspace [PATH]` | Show or change the workspace (`/cd` alias) |
 | `/tools` | List available tools |
 | `/history` | Show conversation history |
 | `/usage` | Show token usage |
 | `/exit` | Quit |
 
 `Ctrl-C` cancels the current input or turn; `Ctrl-D` exits.
+
+### Working on another folder mid-session
+
+If you started `agent` in the wrong folder, switch without restarting:
+
+```text
+smrt agent (terminal agent) ❯ /workspace /Users/aryagupta/Desktop/fun-project/calculator
+Workspace set to /Users/aryagupta/Desktop/fun-project/calculator
+Tools now operate there. Use /reset to clear old paths from the conversation.
+smrt agent (calculator) ❯
+```
+
+The prompt label updates to the new folder. `/cd` is an alias.
 
 ## Safety
 

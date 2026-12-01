@@ -207,6 +207,14 @@ class TerminalAgentCLI:
         if command == "/tools":
             self._print_tools()
             return False
+        if command in {"/workspace", "/cd"}:
+            if argument:
+                self._set_workspace(argument)
+            else:
+                self.console.print(
+                    f"[dim]Workspace: {self.settings.workspace}[/dim]"
+                )
+            return False
 
         self.error_console.print(
             f"[yellow]Unknown command:[/yellow] {command}. Type /help for commands."
@@ -233,18 +241,43 @@ class TerminalAgentCLI:
         self.console.print(f"[dim]Model set to {model}.[/dim]")
         self._probe_tools()
 
+    def _set_workspace(self, path: str) -> None:
+        new_path = Path(path).expanduser().resolve()
+        try:
+            registry = build_default_registry(
+                replace(self.settings, workspace=new_path)
+            )
+        except ToolError as exc:
+            self.error_console.print(f"[red]Could not switch workspace:[/red] {exc}")
+            return
+
+        self.settings = replace(self.settings, workspace=new_path)
+        self.registry = registry
+        self.agent.registry = registry
+        self.agent.settings = self.settings
+        self.messages[0]["content"] = build_system_prompt(
+            self.settings, self.registry if self.tools_enabled else None
+        )
+        self.console.print(f"[dim]Workspace set to {new_path}[/dim]")
+        self.console.print(
+            "[dim]Tools now operate there. Use /reset to clear old paths "
+            "from the conversation.[/dim]"
+        )
+        self.logger.log({"type": "workspace", "workspace": str(new_path)})
+
     def _print_help(self) -> None:
         self.console.print(
             "\n".join(
                 [
                     "[bold]Commands[/bold]",
-                    "  /help          show this help",
-                    "  /reset         clear conversation history",
-                    "  /model [slug]  show or change the model",
-                    "  /tools         list available tools",
-                    "  /history       show conversation roles",
-                    "  /usage         show token usage",
-                    "  /exit, /quit   leave the agent",
+                    "  /help              show this help",
+                    "  /reset             clear conversation history",
+                    "  /model [slug]      show or change the model",
+                    "  /workspace [path]  show or change the workspace (/cd alias)",
+                    "  /tools             list available tools",
+                    "  /history           show conversation roles",
+                    "  /usage             show token usage",
+                    "  /exit, /quit       leave the agent",
                     "",
                     "Ctrl-C cancels the current input or turn. Ctrl-D exits.",
                 ]

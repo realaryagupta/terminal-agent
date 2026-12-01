@@ -216,3 +216,30 @@ def test_usage_accumulates(settings, registry) -> None:
 
     assert agent.total_usage == Usage(30, 12, 42)
     assert agent.turn_usage == Usage(20, 7, 27)
+
+
+def test_workspace_command_rebinds_tools(settings, registry, tmp_path: Path) -> None:
+    llm = FakeLLM([])
+    cli = TerminalAgentCLI(settings, llm, registry=registry, interactive=False)
+    target = tmp_path / "other-project"
+    target.mkdir()
+
+    cli._handle_command(f"/workspace {target}")
+
+    assert cli.settings.workspace == target.resolve()
+    result = cli.registry.execute(
+        "write_file", {"path": "hello.txt", "content": "hi"}
+    )
+    assert result.ok is True
+    assert (target / "hello.txt").read_text(encoding="utf-8") == "hi"
+
+
+def test_workspace_command_cd_alias(settings, registry, tmp_path: Path) -> None:
+    llm = FakeLLM([])
+    cli = TerminalAgentCLI(settings, llm, registry=registry, interactive=False)
+    target = tmp_path / "alias-project"
+    target.mkdir()
+
+    cli._handle_command(f"/cd {target}")
+
+    assert cli.settings.workspace == target.resolve()

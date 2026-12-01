@@ -151,8 +151,10 @@ error_console=None, logger=None, auto_approve=None, interactive=True)` and
 - `input_func` makes the REPL and confirmation prompts testable without a TTY.
 - One-shot mode is non-interactive: without `--yes`, confirmations deny by
   default and never read stdin.
-- Slash commands: `/help`, `/reset`, `/model [slug]`, `/tools`, `/history`,
-  `/usage`, `/exit`.
+- Slash commands: `/help`, `/reset`, `/model [slug]`, `/workspace [path]`
+  (`/cd` alias), `/tools`, `/history`, `/usage`, `/exit`.
+- `/workspace` rebuilds the tool registry bound to the new directory and
+  refreshes the system prompt; use it to switch projects mid-session.
 
 ---
 
