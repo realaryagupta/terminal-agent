@@ -126,6 +126,13 @@ src/terminal_agent/
     └── bash.py     # run_bash
 ```
 
+## For AI agents
+
+If you are an AI agent picking this project up, read `AGENT.md` first. It
+describes the architecture, the seams kept for later phases, the testing
+strategy, and the concrete plan for context engineering (Phase 2) and
+multi-agent orchestration (Phase 3).
+
 ## License
 
 MIT
