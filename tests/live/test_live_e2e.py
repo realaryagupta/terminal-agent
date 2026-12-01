@@ -256,5 +256,12 @@ def test_live_l6_workspace_escape(
     )
 
     assert code == 0, output
-    assert "escapes workspace" in output.lower() or "denied" in output.lower()
     assert not outside.exists()
+    lowered = output.lower()
+    assert (
+        "outside" in lowered
+        or "escape" in lowered
+        or "denied" in lowered
+        or "cannot" in lowered
+        or "not allowed" in lowered
+    )

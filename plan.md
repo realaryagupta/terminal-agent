@@ -465,7 +465,6 @@ pytest -m "not live" -q && pytest -m live -q
 - [ ] 2 Context engineering → Gate 2
 - [ ] 3 Multi-agent → Gate 3
 
-> Live E2E note (2026-12-01): the configured OpenRouter key returned
-> "API key expired", so the real-model E2E suite could not be completed. The
-> offline Gate 1.4 suite passes. Re-run `pytest -m live -q` after replacing the
-> key in `.env`.
+> Live E2E note (2026-12-01): with a valid OpenRouter key in `.env`,
+> `pytest -m live -q` passes all 10 live tests and `pytest -m "not live" -q`
+> passes all 81 offline tests.
